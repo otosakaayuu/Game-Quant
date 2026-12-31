@@ -16,6 +16,8 @@ let lastMove = null;
 let history = [];
 let gameOver = false;
 let aiThinking = false;
+let aiTimer = null;
+let seen = [];
 
 const boardEl = document.getElementById('board');
 const statusTextEl = document.getElementById('statusText');
@@ -34,6 +36,23 @@ function glyphFor(piece) {
   return GLYPH[t];
 }
 
+function snapshot() {
+  return { k: JSON.stringify([state.board, state.hands, state.turn]), turn: state.turn, check: E.isInCheck(state, state.turn) };
+}
+// sennichite: 4th repetition is a draw, unless one side kept giving check (that side loses)
+function status_() {
+  const last = seen[seen.length - 1];
+  const same = seen.filter((x) => x.k === last.k);
+  if (same.length >= 4) {
+    const cycle = seen.slice(seen.indexOf(same[0]) + 1);
+    const checked = (t) => cycle.filter((x) => x.turn === t).every((x) => x.check);
+    const loser = checked(last.turn) ? E.opponent(last.turn) : checked(E.opponent(last.turn)) ? last.turn : null;
+    return loser ? { over: true, result: E.opponent(loser) + '_wins', reason: 'perpetual check' } : { over: true, result: 'draw', reason: 'sennichite' };
+  }
+  return E.gameStatus(state);
+}
+seen = [snapshot()];
+
 function render() {
   const opponentColor = playerColor === 'b' ? 'w' : 'b';
   renderHand(opponentColor, handTopEl, true);
@@ -43,7 +62,7 @@ function render() {
   const rowsOrder = playerColor === 'b' ? [...Array(9).keys()].reverse() : [...Array(9).keys()];
   const colsOrder = playerColor === 'b' ? [...Array(9).keys()] : [...Array(9).keys()].reverse();
 
-  const status = E.gameStatus(state);
+  const status = status_();
   const checkKingSq = status.inCheck ? findKingSquare(state.turn) : null;
 
   for (const r of rowsOrder) {
@@ -62,7 +81,7 @@ function render() {
       if (c === colsOrder[0]) {
         const rankLabel = document.createElement('span');
         rankLabel.className = 'coord rank';
-        rankLabel.textContent = r + 1;
+        rankLabel.textContent = 9 - r;
         sqEl.appendChild(rankLabel);
       }
       if (r === rowsOrder[rowsOrder.length - 1]) {
@@ -140,7 +159,7 @@ function renderStatus(status) {
     if (status.result === 'draw') statusTextEl.textContent = `Draw — ${status.reason}`;
     else {
       const winner = status.result.startsWith('b') ? 'Sente (black)' : 'Gote (white)';
-      statusTextEl.textContent = `Checkmate — ${winner} wins`;
+      statusTextEl.textContent = `${status.reason === 'checkmate' ? 'Checkmate' : 'Perpetual check'} — ${winner} wins`;
       turnBannerEl.classList.add('danger');
     }
     return;
@@ -154,7 +173,7 @@ function renderStatus(status) {
 }
 
 function squareLabel(r, c) {
-  return FILES_LABEL[c] + (r + 1);
+  return FILES_LABEL[c] + (9 - r);
 }
 
 function moveToNotation(move) {
@@ -239,19 +258,20 @@ function showPromotionModal(candidates) {
 
 function playMove(move) {
   state = E.applyMove(state, move);
+  seen.push(snapshot());
   history.push(move);
   lastMove = move;
   selected = null;
   legalForSelected = [];
   render();
 
-  const status = E.gameStatus(state);
+  const status = status_();
   if (status.over) { render(); return; }
 
   if (state.turn !== playerColor) {
     aiThinking = true;
     render();
-    setTimeout(aiTurn, 350);
+    aiTimer = setTimeout(aiTurn, 350);
   }
 }
 
@@ -260,13 +280,16 @@ function aiTurn() {
   aiThinking = false;
   if (!move) { render(); return; }
   state = E.applyMove(state, move);
+  seen.push(snapshot());
   history.push(move);
   lastMove = move;
   render();
 }
 
 function newGame() {
+  clearTimeout(aiTimer);
   state = E.initialState();
+  seen = [snapshot()];
   selected = null;
   legalForSelected = [];
   lastMove = null;
@@ -277,7 +300,7 @@ function newGame() {
   if (playerColor === 'w') {
     aiThinking = true;
     render();
-    setTimeout(aiTurn, 350);
+    aiTimer = setTimeout(aiTurn, 350);
   }
 }
 

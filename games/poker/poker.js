@@ -51,7 +51,7 @@ const presetBtns = [...document.querySelectorAll('.preset-btn')];
 function initPlayers() {
   players = NAMES.map((name, i) => ({
     seat: i, name, isHuman: i === 0, stack: START_STACK, hole: [],
-    folded: false, allIn: false, roundBet: 0, contributed: 0, lastAction: '',
+    folded: false, allIn: false, roundBet: 0, contributed: 0, lastAction: '', acted: false,
   }));
 }
 
@@ -74,7 +74,7 @@ function startHand() {
   for (const p of players) {
     if (p.stack <= 0) { p.stack = START_STACK; log(`${p.name} re-buys for ${START_STACK}.`); }
     p.hole = [deck.pop(), deck.pop()];
-    p.folded = false; p.allIn = false; p.roundBet = 0; p.contributed = 0; p.lastAction = '';
+    p.folded = false; p.allIn = false; p.roundBet = 0; p.contributed = 0; p.lastAction = ''; p.acted = false;
   }
 
   dealerSeat = (dealerSeat + 1) % 6;
@@ -135,6 +135,7 @@ function processNext() {
 
 function applyAction(seatIdx, action) {
   const p = players[seatIdx];
+  p.acted = true;
   if (action.type === 'fold') {
     p.folded = true; p.lastAction = 'Fold';
     log(`${p.name} folds.`);
@@ -156,7 +157,8 @@ function applyAction(seatIdx, action) {
     p.stack -= delta; p.roundBet += delta; p.contributed += delta;
     if (p.stack === 0) p.allIn = true;
     const increment = target - currentBet;
-    if (increment > 0) lastRaiseSize = Math.max(increment, BIG_BLIND);
+    const full = increment >= lastRaiseSize; // a short all-in does not reopen raising
+    if (full) lastRaiseSize = increment;
     currentBet = Math.max(currentBet, target);
     p.lastAction = p.allIn ? `All-in (${target})` : (action.type === 'bet' ? `Bet ${target}` : `Raise to ${target}`);
     log(`${p.name} ${action.type === 'bet' ? 'bets' : 'raises to'} ${target}${p.allIn ? ' (all-in)' : ''}.`);
@@ -165,14 +167,16 @@ function applyAction(seatIdx, action) {
     for (let i = 0; i < 6; i++) {
       const idx = (startAfter + i) % 6;
       const other = players[idx];
-      if (idx !== seatIdx && !other.folded && !other.allIn) roundQueue.push(idx);
+      if (idx === seatIdx || other.folded || other.allIn) continue;
+      if (full) other.acted = false;
+      if (!other.acted || other.roundBet < currentBet) roundQueue.push(idx);
     }
   }
 }
 
 function advancePhase() {
   const canAct = players.filter((p) => !p.folded && !p.allIn).length;
-  for (const p of players) p.roundBet = 0;
+  for (const p of players) { p.roundBet = 0; p.acted = false; }
   currentBet = 0;
   lastRaiseSize = BIG_BLIND;
 
@@ -272,7 +276,7 @@ function botDecide(p) {
     if (Math.random() < 0.05) return { type: 'call' }; // occasional loose call
     return { type: 'fold' };
   }
-  if (strength > 0.72 && Math.random() < pers.raiseFreq) {
+  if (!p.acted && strength > 0.72 && Math.random() < pers.raiseFreq) {
     const target = Math.min(maxTarget, currentBet + Math.max(lastRaiseSize, Math.round(potBefore * 0.6 / 10) * 10));
     if (target > currentBet) return { type: 'raise', amount: target };
   }
@@ -360,7 +364,6 @@ function render() {
   if (humanTurn) {
     const callCost = currentBet - human.roundBet;
     checkCallBtn.textContent = callCost <= 0 ? 'Check' : `Call ${callCost}`;
-    checkCallBtn.disabled = callCost > human.stack && callCost > 0 ? false : false;
     const minRaiseTo = currentBet === 0 ? BIG_BLIND : currentBet + lastRaiseSize;
     const maxTo = human.roundBet + human.stack;
     betSlider.min = Math.min(minRaiseTo, maxTo);
@@ -369,7 +372,7 @@ function render() {
     if (parseInt(betSlider.value, 10) < betSlider.min || !betSlider.value) betSlider.value = betSlider.min;
     betAmountEl.textContent = betSlider.value;
     betRaiseBtn.textContent = currentBet === 0 ? `Bet ${betSlider.value}` : `Raise to ${betSlider.value}`;
-    betRaiseBtn.disabled = maxTo <= currentBet;
+    betRaiseBtn.disabled = maxTo <= currentBet || human.acted;
   }
 
   renderEquity();

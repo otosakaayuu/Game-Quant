@@ -161,7 +161,7 @@ function pseudoMovesForSquare(state, r, c) {
           addMove(tr, tc);
         }
       } else if (!target && state.ep && state.ep.r === tr && state.ep.c === tc) {
-        addMove(tr, tc, { flag: 'ep' });
+        addMove(tr, tc, { flag: 'ep', captured: opponent(col) + 'P' });
       }
     }
   } else if (t === 'N') {
@@ -301,6 +301,11 @@ function gameStatus(state) {
     return inCheck ? { over: true, result: opponent(col) + '_wins', reason: 'checkmate' } : { over: true, result: 'draw', reason: 'stalemate' };
   }
   if (state.halfmove >= 100) return { over: true, result: 'draw', reason: 'fifty-move rule' };
+  const rest = [];
+  state.board.forEach((row, r) => row.forEach((p, c) => { if (p && p[1] !== 'K') rest.push({ t: p[1], sq: (r + c) % 2 }); }));
+  if ((rest.length === 1 && 'NB'.includes(rest[0].t)) || rest.every((x) => x.t === 'B' && x.sq === rest[0].sq)) {
+    return { over: true, result: 'draw', reason: 'insufficient material' };
+  }
   return { over: false, inCheck, moves };
 }
 
@@ -424,7 +429,7 @@ function chooseAIMove(state, depth) {
     const val = -negamax(next, depth - 1, -beta, -alpha, -sign);
     scored.push({ m, val });
     if (val > bestVal) { bestVal = val; best = m; }
-    if (bestVal > alpha) alpha = bestVal;
+    if (bestVal - 16 > alpha) alpha = bestVal - 16; // keep near-best scores exact
   }
   // add slight randomness among near-best moves for variety / lower difficulty feel
   const top = scored.filter((s) => s.val >= bestVal - 15);

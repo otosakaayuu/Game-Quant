@@ -14,7 +14,7 @@ const PERSONALITY = [
 
 let players = [];
 let market = {};
-let goalSuit = null, shortSuit = null, trueCounts = null;
+let commonSuit = null, goalSuit = null, shortSuit = null, trueCounts = null;
 let pot = 0;
 let roundActive = false;
 let revealed = false;
@@ -52,7 +52,7 @@ function startRound() {
   }
   pot = ANTE * players.length;
   const round = F.buildRound();
-  goalSuit = round.goalSuit; shortSuit = round.shortSuit; trueCounts = round.counts;
+  commonSuit = round.commonSuit; goalSuit = round.goalSuit; shortSuit = round.shortSuit; trueCounts = round.counts;
   for (let i = 0; i < 4; i++) players[i].hand = round.hands[i];
   clearMarket();
   revealed = false;
@@ -86,7 +86,7 @@ function endRound() {
   for (let i = 0; i < players.length; i++) players[i].chips += result.payouts[i];
   lastSummary = { holdings, result };
 
-  logMsg(`Goal suit was ${F.SUIT_NAME[goalSuit]} ${F.SUIT_SYMBOL[goalSuit]} (12 in the deck). Short suit: ${F.SUIT_NAME[shortSuit]} ${F.SUIT_SYMBOL[shortSuit]} (8 in the deck).`);
+  logMsg(`Goal suit was ${F.SUIT_NAME[goalSuit]} ${F.SUIT_SYMBOL[goalSuit]} (${trueCounts[goalSuit]} in the deck). Common suit: ${F.SUIT_NAME[commonSuit]}. Short suit: ${F.SUIT_NAME[shortSuit]} ${F.SUIT_SYMBOL[shortSuit]} (8 in the deck).`);
   for (let i = 0; i < players.length; i++) {
     logMsg(`${players[i].name}: held ${holdings[i]} goal cards, paid ${result.payouts[i]} chips.`);
   }
@@ -96,7 +96,7 @@ function endRound() {
 // ---------- market actions ----------
 function postBid(playerIdx, suit, price) {
   const p = players[playerIdx];
-  if (price <= 0 || price > p.chips) return false;
+  if (!(price > 0) || price > p.chips) return false;
   const cur = market[suit].bid;
   if (cur && cur.price >= price && cur.playerIdx !== playerIdx) return false;
   market[suit].bid = { price, playerIdx };
@@ -105,7 +105,7 @@ function postBid(playerIdx, suit, price) {
 function postAsk(playerIdx, suit, price) {
   const p = players[playerIdx];
   const held = p.hand.filter((s) => s === suit).length;
-  if (held <= 0 || price <= 0) return false;
+  if (held <= 0 || !(price > 0)) return false;
   const cur = market[suit].ask;
   if (cur && cur.price <= price && cur.playerIdx !== playerIdx) return false;
   market[suit].ask = { price, playerIdx };
@@ -123,7 +123,6 @@ function buyAtAsk(playerIdx, suit) {
   buyer.chips -= ask.price; seller.chips += ask.price;
   logMsg(`${buyer.name} buys ${F.SUIT_SYMBOL[suit]} from ${seller.name} for ${ask.price}.`);
   market[suit].ask = null;
-  if (market[suit].bid && market[suit].bid.playerIdx === buyer.idx && buyer.hand.filter(s=>s===suit).length===0) {} // no-op
   return true;
 }
 function sellAtBid(playerIdx, suit) {
@@ -143,15 +142,9 @@ function sellAtBid(playerIdx, suit) {
 
 // ---------- bot heuristic trading ----------
 function estimateValues(hand) {
-  const counts = F.countBy(hand);
-  const order = F.SUITS.slice().sort((a, b) => counts[b] - counts[a]);
-  const values = {};
-  // top-held suit looks most like the 12-count goal suit; bottom-held looks like the 8-count short suit
-  values[order[0]] = 17;
-  values[order[1]] = 9;
-  values[order[2]] = 9;
-  values[order[3]] = 2;
-  return values;
+  const p = F.goalProbs(hand), v = {};
+  for (const s of F.SUITS) v[s] = 2 + p[s] * 28;
+  return v;
 }
 
 function botsTick() {
@@ -199,6 +192,31 @@ function botActOnce(playerIdx, pers) {
 }
 
 // ---------- rendering ----------
+function buildMarket() {
+  marketGridEl.innerHTML = F.SUITS.map((s) => {
+    const c = F.suitColor(s);
+    const btn = (act, label) => `<button class="btn secondary" data-act="${act}" data-suit="${s}">${label}</button>`;
+    return `<div class="suit-card panel" data-card="${s}"><div class="suit-accent ${c}"></div><div class="suit-card-inner">
+      <div class="suit-head"><span class="suit-glyph ${c}">${F.SUIT_SYMBOL[s]}</span><span class="suit-name">${F.SUIT_NAME[s]}</span><span class="my-count"></span></div>
+      <div class="my-hand-mini"></div>
+      <div class="book-row"><div class="book-pill bid"><span class="lbl">Bid</span><span class="val"></span></div><div class="book-pill ask"><span class="lbl">Ask</span><span class="val"></span></div></div>
+      <div class="suit-actions">${btn('buy', 'Buy')}${btn('sell', 'Sell')}</div>
+      <div class="post-row"><input type="number" min="1" value="8" data-bid>${btn('postbid', 'Bid')}<input type="number" min="1" value="12" data-ask>${btn('postask', 'Ask')}</div>
+    </div></div>`;
+  }).join('');
+}
+marketGridEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn || !roundActive) return;
+  const { suit, act } = btn.dataset;
+  const val = (k) => parseInt(btn.parentElement.querySelector(k).value, 10);
+  if (act === 'buy') buyAtAsk(0, suit);
+  else if (act === 'sell') sellAtBid(0, suit);
+  else if (act === 'postbid') postBid(0, suit, val('[data-bid]'));
+  else postAsk(0, suit, val('[data-ask]'));
+  render();
+});
+
 function render() {
   timerEl.textContent = roundActive ? `${String(Math.floor(timeLeft / 60)).padStart(1, '0')}:${String(timeLeft % 60).padStart(2, '0')}` : revealed ? 'Round over' : 'Ready';
   const urgent = roundActive && timeLeft <= 15;
@@ -218,59 +236,21 @@ function render() {
     playersRowEl.appendChild(div);
   }
 
-  marketGridEl.innerHTML = '';
   const human = players[0];
   const myCounts = F.countBy(human.hand);
+  if (!marketGridEl.children.length) buildMarket();
   for (const suit of F.SUITS) {
-    const color = F.suitColor(suit);
-    const book = market[suit];
-    const card = document.createElement('div');
-    card.className = 'suit-card panel';
-    const myCards = human.hand.filter((s) => s === suit);
-    const miniCards = myCards.map(() => `<div class="mini-card ${color}">${F.SUIT_SYMBOL[suit]}</div>`).join('');
-    card.innerHTML = `
-      <div class="suit-accent ${color}"></div>
-      <div class="suit-card-inner">
-        <div class="suit-head">
-          <span class="suit-glyph ${color}">${F.SUIT_SYMBOL[suit]}</span>
-          <span class="suit-name">${F.SUIT_NAME[suit]}</span>
-          <span class="my-count">you hold ${myCounts[suit]}</span>
-        </div>
-        <div class="my-hand-mini">${miniCards}</div>
-        <div class="book-row">
-          <div class="book-pill bid"><span class="lbl">Bid</span><span class="val">${book.bid ? book.bid.price : '—'}</span></div>
-          <div class="book-pill ask"><span class="lbl">Ask</span><span class="val">${book.ask ? book.ask.price : '—'}</span></div>
-        </div>
-        <div class="suit-actions">
-          <button class="btn secondary" data-act="buy" data-suit="${suit}" ${!roundActive || !book.ask || book.ask.playerIdx === 0 ? 'disabled' : ''}>Buy</button>
-          <button class="btn secondary" data-act="sell" data-suit="${suit}" ${!roundActive || !book.bid || book.bid.playerIdx === 0 || myCounts[suit] === 0 ? 'disabled' : ''}>Sell</button>
-        </div>
-        <div class="post-row">
-          <input type="number" min="1" max="${human.chips}" value="${book.bid && book.bid.playerIdx===0 ? book.bid.price : 8}" data-bidinput="${suit}" ${!roundActive ? 'disabled' : ''}/>
-          <button class="btn secondary" data-act="postbid" data-suit="${suit}" ${!roundActive ? 'disabled' : ''}>Bid</button>
-          <input type="number" min="1" value="${book.ask && book.ask.playerIdx===0 ? book.ask.price : 12}" data-askinput="${suit}" ${!roundActive || myCounts[suit] === 0 ? 'disabled' : ''}/>
-          <button class="btn secondary" data-act="postask" data-suit="${suit}" ${!roundActive || myCounts[suit] === 0 ? 'disabled' : ''}>Ask</button>
-        </div>
-      </div>
-    `;
-    marketGridEl.appendChild(card);
+    const q = (sel) => marketGridEl.querySelector(`[data-card="${suit}"] ${sel}`);
+    const book = market[suit], color = F.suitColor(suit), none = myCounts[suit] === 0;
+    q('.my-count').textContent = `you hold ${myCounts[suit]}`;
+    q('.my-hand-mini').innerHTML = `<div class="mini-card ${color}">${F.SUIT_SYMBOL[suit]}</div>`.repeat(myCounts[suit]);
+    q('.bid .val').textContent = book.bid ? book.bid.price : '—';
+    q('.ask .val').textContent = book.ask ? book.ask.price : '—';
+    q('[data-act=buy]').disabled = !roundActive || !book.ask || book.ask.playerIdx === 0;
+    q('[data-act=sell]').disabled = !roundActive || !book.bid || book.bid.playerIdx === 0 || none;
+    q('[data-act=postbid]').disabled = q('[data-bid]').disabled = !roundActive;
+    q('[data-act=postask]').disabled = q('[data-ask]').disabled = !roundActive || none;
   }
-  marketGridEl.querySelectorAll('button[data-act]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const suit = btn.dataset.suit;
-      const act = btn.dataset.act;
-      if (act === 'buy') buyAtAsk(0, suit);
-      else if (act === 'sell') sellAtBid(0, suit);
-      else if (act === 'postbid') {
-        const v = parseInt(marketGridEl.querySelector(`[data-bidinput="${suit}"]`).value, 10);
-        postBid(0, suit, v);
-      } else if (act === 'postask') {
-        const v = parseInt(marketGridEl.querySelector(`[data-askinput="${suit}"]`).value, 10);
-        postAsk(0, suit, v);
-      }
-      render();
-    });
-  });
 
   if (revealed && lastSummary) {
     revealPanelEl.style.display = 'block';
@@ -293,8 +273,8 @@ function render() {
         </div>`;
     }
     revealPanelEl.innerHTML = `
-      <h3>Goal suit: ${F.SUIT_SYMBOL[goalSuit]} ${F.SUIT_NAME[goalSuit]} — 12 in the deck</h3>
-      <p style="color:var(--chalk-dim); font-family:var(--mono); font-size:0.85rem;">Short suit was ${F.SUIT_SYMBOL[shortSuit]} ${F.SUIT_NAME[shortSuit]} (8 in the deck). Majority bonus (${result.bonusPot} chips) goes to whoever held the most goal-suit cards.</p>
+      <h3>Goal suit: ${F.SUIT_SYMBOL[goalSuit]} ${F.SUIT_NAME[goalSuit]} — ${trueCounts[goalSuit]} in the deck</h3>
+      <p style="color:var(--chalk-dim); font-family:var(--mono); font-size:0.85rem;">Common (12-card) suit was ${F.SUIT_SYMBOL[commonSuit]} ${F.SUIT_NAME[commonSuit]}. Short suit was ${F.SUIT_SYMBOL[shortSuit]} ${F.SUIT_NAME[shortSuit]} (8 in the deck). Majority bonus (${result.bonusPot} chips) goes to whoever held the most goal-suit cards.</p>
       <div class="deck-bars">${bars}</div>
       <table class="payout-table"><thead><tr><th>Player</th><th>Goal cards held</th><th>Payout</th></tr></thead><tbody>${rows}</tbody></table>
     `;

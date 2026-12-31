@@ -226,7 +226,6 @@ function legalDropMoves(state, col) {
     let nifuFiles = null;
     if (type === 'P') {
       nifuFiles = new Set();
-      for (let r = 0; r < 9; r++) if (board[r] && board[r].some) {}
       for (let c = 0; c < 9; c++) {
         for (let r = 0; r < 9; r++) {
           if (board[r][c] === col + 'P') { nifuFiles.add(c); break; }
@@ -349,7 +348,7 @@ function chooseAIMove(state, depth) {
     const val = -negamax(next, depth - 1, -beta, -alpha, -sign, cap);
     scored.push({ m, val });
     if (val > bestVal) bestVal = val;
-    if (bestVal > alpha) alpha = bestVal;
+    if (bestVal - 16 > alpha) alpha = bestVal - 16; // keep near-best scores exact
   }
   const top = scored.filter((s) => s.val >= bestVal - 15);
   return top[Math.floor(Math.random() * top.length)].m;

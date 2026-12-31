@@ -5,6 +5,7 @@ const SUITS = ['S', 'C', 'H', 'D'];
 const SUIT_SYMBOL = { S: '♠', C: '♣', H: '♥', D: '♦' };
 const SUIT_NAME = { S: 'Spades', C: 'Clubs', H: 'Hearts', D: 'Diamonds' };
 
+const PARTNER = { S: 'C', C: 'S', H: 'D', D: 'H' };
 function suitColor(s) { return (s === 'S' || s === 'C') ? 'black' : 'red'; }
 
 function shuffle(arr, rng = Math.random) {
@@ -20,31 +21,40 @@ function shuffle(arr, rng = Math.random) {
 // cards), and gives the other color's two suits 10 cards each. Deals 10 cards to
 // each of 4 players.
 function buildRound(rng = Math.random) {
-  const colorPairs = [['S', 'C'], ['H', 'D']];
-  const goalPairIdx = rng() < 0.5 ? 0 : 1;
-  const goalPair = colorPairs[goalPairIdx];
-  const otherPair = colorPairs[1 - goalPairIdx];
-  const goalSuit = rng() < 0.5 ? goalPair[0] : goalPair[1];
-  const shortSuit = goalPair.find((s) => s !== goalSuit);
-
+  const pick = (a) => a[Math.floor(rng() * a.length)];
+  const commonSuit = pick(SUITS);
+  const goalSuit = PARTNER[commonSuit];
+  const shortSuit = pick(SUITS.filter((s) => s !== commonSuit));
   const counts = {};
-  counts[goalSuit] = 12;
-  counts[shortSuit] = 8;
-  counts[otherPair[0]] = 10;
-  counts[otherPair[1]] = 10;
+  for (const s of SUITS) counts[s] = s === commonSuit ? 12 : s === shortSuit ? 8 : 10;
 
   let deck = [];
   for (const s of SUITS) for (let i = 0; i < counts[s]; i++) deck.push(s);
   deck = shuffle(deck, rng);
 
   const hands = [deck.slice(0, 10), deck.slice(10, 20), deck.slice(20, 30), deck.slice(30, 40)];
-  return { goalSuit, shortSuit, counts, hands };
+  return { commonSuit, goalSuit, shortSuit, counts, hands };
 }
 
 function countBy(hand) {
   const c = { S: 0, C: 0, H: 0, D: 0 };
   for (const s of hand) c[s]++;
   return c;
+}
+
+// P(each suit is the goal | my hand), over all 12 possible decks
+function goalProbs(hand) {
+  const h = countBy(hand), p = { S: 0, C: 0, H: 0, D: 0 };
+  const C = (n, k) => { if (k > n) return 0; let r = 1; for (let i = 0; i < k; i++) r = r * (n - i) / (i + 1); return r; };
+  let total = 0;
+  for (const c of SUITS) for (const e of SUITS) {
+    if (c === e) continue;
+    let w = 1;
+    for (const s of SUITS) w *= C(s === c ? 12 : s === e ? 8 : 10, h[s]);
+    p[PARTNER[c]] += w; total += w;
+  }
+  for (const s of SUITS) p[s] /= total || 1;
+  return p;
 }
 
 // holdings: array of {playerIdx, count} for the goal suit, one entry per player.
@@ -72,7 +82,7 @@ function computePayouts(holdingsByPlayer, pot, perCardValue) {
   return { payouts, bonusPot, bonusWinners: winners, maxHeld, totalGoalCards };
 }
 
-const api = { SUITS, SUIT_SYMBOL, SUIT_NAME, suitColor, shuffle, buildRound, countBy, computePayouts };
+const api = { SUITS, SUIT_SYMBOL, SUIT_NAME, suitColor, shuffle, buildRound, countBy, computePayouts, goalProbs };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.FiggieEngine = api;

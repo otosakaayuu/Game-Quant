@@ -14,6 +14,8 @@ let lastMove = null;
 let history = [];
 let gameOver = false;
 let aiThinking = false;
+let aiTimer = null;
+let seen = [];
 
 const boardEl = document.getElementById('board');
 const statusTextEl = document.getElementById('statusText');
@@ -32,12 +34,24 @@ const FILE_LETTERS = 'abcdefgh';
 
 function squareColor(r, c) { return (r + c) % 2 === 0 ? 'dark' : 'light'; }
 
+function snapshot() {
+  const { board, turn, castling, ep } = state;
+  const canEp = ep && [-1, 1].some((d) => board[ep.r + (turn === 'w' ? -1 : 1)][ep.c + d] === turn + 'P');
+  return { k: JSON.stringify([board, turn, castling, canEp ? ep : null]) };
+}
+function status_() {
+  const st = E.gameStatus(state);
+  if (!st.over && seen.filter((x) => x.k === seen[seen.length - 1].k).length >= 3) return { over: true, result: 'draw', reason: 'threefold repetition' };
+  return st;
+}
+seen = [snapshot()];
+
 function render() {
   boardEl.innerHTML = '';
   const displayRows = playerColor === 'w' ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
   const displayCols = playerColor === 'w' ? [...Array(8).keys()] : [...Array(8).keys()].reverse();
 
-  const status = E.gameStatus(state);
+  const status = status_();
   const checkKingSq = status.inCheck ? findKingSquare(state.turn) : null;
 
   for (const r of displayRows) {
@@ -233,19 +247,21 @@ function showPromotionModal(promoMoves) {
 function playMove(move) {
   const san = toSAN(move, state);
   state = E.applyMove(state, move);
-  history.push({ move, san });
+  seen.push(snapshot());
+  const after = status_();
+  history.push({ move, san: san + (after.reason === 'checkmate' ? '#' : E.isInCheck(state, state.turn) ? '+' : '') });
   lastMove = move;
   selected = null;
   legalForSelected = [];
   render();
 
-  const status = E.gameStatus(state);
+  const status = status_();
   if (status.over) { render(); return; }
 
   if (state.turn !== playerColor) {
     aiThinking = true;
     render();
-    setTimeout(aiTurn, 350);
+    aiTimer = setTimeout(aiTurn, 350);
   }
 }
 
@@ -255,13 +271,17 @@ function aiTurn() {
   if (!move) { render(); return; }
   const san = toSAN(move, state);
   state = E.applyMove(state, move);
-  history.push({ move, san });
+  seen.push(snapshot());
+  const after = status_();
+  history.push({ move, san: san + (after.reason === 'checkmate' ? '#' : E.isInCheck(state, state.turn) ? '+' : '') });
   lastMove = move;
   render();
 }
 
 function newGame() {
+  clearTimeout(aiTimer);
   state = E.initialState();
+  seen = [snapshot()];
   selected = null;
   legalForSelected = [];
   lastMove = null;
@@ -272,7 +292,7 @@ function newGame() {
   if (playerColor === 'b') {
     aiThinking = true;
     render();
-    setTimeout(aiTurn, 350);
+    aiTimer = setTimeout(aiTurn, 350);
   }
 }
 
