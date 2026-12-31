@@ -58,18 +58,27 @@ function board(cfg) {
   const { E } = cfg;
   const legal = (s, side) => cfg.legal({ ...s, turn: side, ep: s.turn === side ? s.ep : null }, side);
   const type = (p) => E.ptype(p);
-  // pukulan yang menguntungkan bagi `side`, dengan memperhitungkan pukulan balasan
+  // hasil bersih terbaik bagi `side` kalau saling makan di satu petak diteruskan sampai habis
+  function exchange(s, side, to) {
+    let best = 0;
+    for (const m of legal(s, side)) {
+      if (!m.captured || type(m.captured) === 'K' || m.to.r !== to.r || m.to.c !== to.c) continue;
+      const next = E.applyMove({ ...s, turn: side }, m);
+      best = Math.max(best, cfg.value[type(m.captured)] - exchange(next, E.opponent(side), to));
+    }
+    return best;
+  }
+  // semua bidak yang terancam dimakan `side`, satu entri per petak, paling rugi di atas
   function threats(s, side) {
-    const out = [];
+    const found = new Map();
     for (const m of legal(s, side)) {
       if (!m.captured || type(m.captured) === 'K') continue;
       const next = E.applyMove({ ...s, turn: side }, m);
-      const back = legal(next, E.opponent(side)).some((r) => r.to.r === m.to.r && r.to.c === m.to.c);
-      const gain = cfg.value[type(m.captured)];
-      const net = gain - (back ? cfg.value[type(m.piece)] || 99 : 0);
-      if (net > 0) out.push({ m, net, back });
+      const net = cfg.value[type(m.captured)] - exchange(next, E.opponent(side), m.to);
+      const key = `${m.to.r},${m.to.c}`;
+      if (net >= 0 && (!found.has(key) || net > found.get(key).net)) found.set(key, { m, net });
     }
-    return out.sort((a, b) => b.net - a.net);
+    return [...found.values()].sort((a, b) => b.net - a.net);
   }
   const mates = (s, side) => legal(s, side).find((m) => {
     const n = E.applyMove({ ...s, turn: side }, m), foe = E.opponent(side);
@@ -129,20 +138,33 @@ function board(cfg) {
     const marks = [];
     let alt;
     const mark = (move, color) => marks.push({ m: move, color });
+    // tampilkan sampai 3 ancaman ke bidakmu: merah = rugi, kuning = tukar senilai
+    const warn = (list_) => {
+      for (const t of list_.slice(0, 3)) {
+        lines.push(t.net > 0 ? `🔴 Awas, ${describe(t)}.` : `🟡 Bisa tukar: ${describe(t)}.`);
+        mark(t.m, t.net > 0 ? '#e5534b' : '#e8c468');
+      }
+      if (list_.length > 3) lines.push(`+${list_.length - 3} ancaman lain.`);
+    };
     if (mine) {
       if (mate) { lines.push(`🔴 Terancam skakmat!`); mark(mate, '#e5534b'); }
-      else if (danger.length) { lines.push(`🔴 Awas, ${describe(danger[0])}.`); mark(danger[0].m, '#e5534b'); }
-      else lines.push('✅ Aman.');
-      if (attack.length) { lines.push(`🟢 Ancamanmu: ${describe(attack[0])}.`); mark(attack[0].m, '#4cc38a'); }
+      warn(danger);
+      if (!mate && !danger.length) lines.push('✅ Aman.');
+      if (attack.length && attack[0].net > 0) { lines.push(`🟢 Ancamanmu: ${describe(attack[0])}.`); mark(attack[0].m, '#4cc38a'); }
       if (mate || (danger.length && danger[0].net > got)) {
         alt = E.chooseAIMove(before, cfg.depth);
         if (alt) lines.push(`💡 Saran: ${cfg.notation(alt, before)}.`);
       }
     } else {
-      if (attack.length) { lines.push(`🔴 Awas, ${describe(attack[0])}.`); mark(attack[0].m, '#e5534b'); }
-      else lines.push('✅ Belum ada ancaman.');
-      if (danger.length) { lines.push(`🟢 Kesempatan! ${describe(danger[0])}.`); mark(danger[0].m, '#4cc38a'); }
+      // di sini giliranmu: peringatkan SEBELUM kamu jalan
+      warn(attack);
+      if (!attack.length) lines.push('✅ Belum ada ancaman.');
+      if (danger.length && danger[0].net > 0) { lines.push(`🟢 Kesempatan! ${describe(danger[0])}.`); mark(danger[0].m, '#4cc38a'); }
       if (mate) lines.push('🟢 Ada skakmat!');
+      else if (attack.length && attack[0].net > 0) {
+        alt = E.chooseAIMove(after, cfg.depth);
+        if (alt) lines.push(`💡 Saran: ${cfg.notation(alt, after)}.`);
+      }
     }
     const glyph = cfg.name(m.piece || m.piece_color_type);
     const item = say(`${mine ? 'Kamu' : 'Komputer'}: ${cfg.notation(m, before)}`, lines);
