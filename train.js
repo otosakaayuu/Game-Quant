@@ -26,8 +26,9 @@ function say(title, lines) {
   list.prepend(item);
   list.style.display = on ? 'block' : 'none';
   list.scrollTop = 0;
+  // terbaru + 2 kejadian sebelumnya
+  while (list.children.length > 3) list.lastChild.remove();
   return item;
-  while (list.children.length > 30) list.lastChild.remove();
 }
 const reset = (id) => document.getElementById(id)?.addEventListener('click', () => { if (on) clear(); });
 
@@ -121,27 +122,27 @@ function board(cfg) {
     const danger = threats(after, foe), attack = threats(after, me), mate = mates(after, foe);
     const got = m.captured ? cfg.value[type(m.captured)] : 0;
     const lines = [
-      got ? `Dapet ${cfg.name(m.captured)} (nilai ${got}).${game === 'shogi' ? ' Bisa kamu pakai lagi nanti (drop).' : ''}`.replace(mine ? '' : 'Dapet', mine ? '' : 'Komputer makan') : '',
-      E.isInCheck(after, foe) ? 'Skak! Raja harus diselamatin.' : '',
+      got ? `Dapet ${cfg.name(m.captured)} (nilai ${got}).${game === 'shogi' ? ' Bisa di-drop.' : ''}`.replace(mine ? '' : 'Dapet', mine ? '' : 'Komputer makan') : '',
+      E.isInCheck(after, foe) ? 'Skak!' : '',
       ...cfg.ideas(before, m),
     ];
     const marks = [];
     let alt;
     const mark = (move, color) => marks.push({ m: move, color });
     if (mine) {
-      if (mate) { lines.push(`🔴 Bahaya banget! Kamu bisa kena skakmat.`); mark(mate, '#e5534b'); }
+      if (mate) { lines.push(`🔴 Terancam skakmat!`); mark(mate, '#e5534b'); }
       else if (danger.length) { lines.push(`🔴 Awas, ${describe(danger[0])}.`); mark(danger[0].m, '#e5534b'); }
-      else lines.push('✅ Aman, belum ada bidakmu yang bisa dimakan cuma-cuma.');
-      if (attack.length) { lines.push(`🟢 Kamu ngancam: ${describe(attack[0])}.`); mark(attack[0].m, '#4cc38a'); }
+      else lines.push('✅ Aman.');
+      if (attack.length) { lines.push(`🟢 Ancamanmu: ${describe(attack[0])}.`); mark(attack[0].m, '#4cc38a'); }
       if (mate || (danger.length && danger[0].net > got)) {
         alt = E.chooseAIMove(before, cfg.depth);
-        if (alt) lines.push(`💡 Coba ini aja: ${cfg.notation(alt, before)}.`);
+        if (alt) lines.push(`💡 Saran: ${cfg.notation(alt, before)}.`);
       }
     } else {
-      if (attack.length) { lines.push(`🔴 Hati-hati, ${describe(attack[0])}. Pindahin atau jagain.`); mark(attack[0].m, '#e5534b'); }
-      else lines.push('✅ Komputer belum ngancam apa-apa.');
+      if (attack.length) { lines.push(`🔴 Awas, ${describe(attack[0])}.`); mark(attack[0].m, '#e5534b'); }
+      else lines.push('✅ Belum ada ancaman.');
       if (danger.length) { lines.push(`🟢 Kesempatan! ${describe(danger[0])}.`); mark(danger[0].m, '#4cc38a'); }
-      if (mate) lines.push('🟢 Kamu bisa skakmat, cari deh!');
+      if (mate) lines.push('🟢 Ada skakmat!');
     }
     const glyph = cfg.name(m.piece || m.piece_color_type);
     const item = say(`${mine ? 'Kamu' : 'Komputer'}: ${cfg.notation(m, before)}`, lines);
@@ -169,11 +170,11 @@ if (game === 'chess') {
     name: (p) => names[p[1]], square: (q) => ChessEngine.sq(q.r, q.c), notation: (m, s) => toSAN(m, s),
     ideas: (s, m) => {
       const t = m.piece[1], opening = history.length <= 16;
-      if (String(m.flag).startsWith('castle')) return ['Mantap, rokade bikin raja lebih aman.'];
-      if (opening && t === 'Q') return ['Menterinya keluar kecepetan, gampang dikejar.'];
-      if (opening && (t === 'N' || t === 'B')) return ['Bagus, kuda/gajah udah dikeluarin.'];
-      if (opening && t === 'P' && [3, 4].includes(m.to.c)) return ['Pion tengah maju, jalan bidak lain kebuka.'];
-      if (t === 'K') return ['Raja gerak, hati-hati jadi kebuka.'];
+      if (String(m.flag).startsWith('castle')) return ['Rokade, raja aman.'];
+      if (opening && t === 'Q') return ['Menteri kecepetan keluar.'];
+      if (opening && (t === 'N' || t === 'B')) return ['Bagus, perwira keluar.'];
+      if (opening && t === 'P' && [3, 4].includes(m.to.c)) return ['Bagus, kuasai tengah.'];
+      if (t === 'K') return ['Raja bisa terbuka.'];
       return [];
     },
   });
@@ -184,8 +185,8 @@ if (game === 'shogi') {
     E: ShogiEngine, depth: 2, legal: (s, c) => ShogiEngine.legalMovesAll(s, c),
     value: { P: 1, L: 3, N: 4, S: 5, G: 6, B: 8, R: 10, K: 0, '+P': 7, '+L': 6, '+N': 6, '+S': 6, '+B': 11, '+R': 12 },
     name: (p) => names[ShogiEngine.ptype(p)], square: (q) => squareLabel(q.r, q.c), notation: (m) => moveToNotation(m),
-    ideas: (s, m) => m.promote ? ['Naik pangkat! Cara geraknya sekarang beda.']
-      : m.piece && ['K', 'G'].includes(ShogiEngine.ptype(m.piece)) ? ['Jagain raja, 金 sama 銀 jangan jauh-jauh.'] : [],
+    ideas: (s, m) => m.promote ? ['Promosi! Geraknya berubah.']
+      : m.piece && ['K', 'G'].includes(ShogiEngine.ptype(m.piece)) ? ['金銀 jaga dekat raja.'] : [],
   });
 }
 
@@ -208,14 +209,14 @@ if (game === 'poker') {
       const eq = odds(), need = call / (pot + call || 1), ev = Math.round(eq * (pot + call) - call);
       lines.push(bar('Peluang menangmu', eq, '#4cc38a'));
       if (call) lines.push(bar('Minimal biar call worth it', need, '#e8c468'));
-      if (a.type === 'fold') lines.push(!call ? '⚠️ Sayang, padahal bisa check gratis.' : eq > need + 0.08 ? `⚠️ Sebenernya call masih untung (kira-kira +${ev}).` : '✅ Fold oke, harganya kemahalan.');
-      else if (a.type === 'call') lines.push(`Taruhanmu ${Math.min(call, stack)} chip. ${eq >= need ? '✅ Call-nya oke.' : '⚠️ Kalau sering begini, rugi.'}`);
-      else if (a.type === 'check') lines.push(eq > 0.6 ? '💡 Kartumu kuat, coba bet.' : '✅ Check aja, gratis.');
-      else { const risk = p.roundBet; lines.push(`Kamu pasang ${risk} chip, bisa di-raise balik.`, eq > 1 / (foes + 1) + 0.1 ? '✅ Kartumu bagus, wajar dinaikin.' : '⚠️ Ini gertakan. Cuma untung kalau lawan pada kabur.'); }
+      if (a.type === 'fold') lines.push(!call ? '⚠️ Harusnya check, gratis.' : eq > need + 0.08 ? `⚠️ Call masih untung (±${ev}).` : '✅ Fold oke, kemahalan.');
+      else if (a.type === 'call') lines.push(`Call ${Math.min(call, stack)}. ${eq >= need ? '✅ Oke.' : '⚠️ Rugi kalau sering.'}`);
+      else if (a.type === 'check') lines.push(eq > 0.6 ? '💡 Kartu kuat, coba bet.' : '✅ Check oke.');
+      else { const risk = p.roundBet; lines.push(`Pasang ${risk}, bisa di-raise.`, eq > 1 / (foes + 1) + 0.1 ? '✅ Kartu bagus.' : '⚠️ Gertak, untung kalau lawan fold.'); }
     } else {
-      lines.push({ fold: 'Dia nyerah, saingan berkurang.', check: 'Biasanya kartunya biasa aja, tapi bisa jebakan.', call: 'Dia ikut, mungkin lagi nunggu kartu.', bet: 'Kartunya bagus, atau lagi gertak.', raise: 'Hati-hati, biasanya kartunya kuat.' }[a.type]);
+      lines.push({ fold: 'Saingan berkurang.', check: 'Biasa aja, atau jebakan.', call: 'Mungkin nunggu kartu.', bet: 'Kuat, atau gertak.', raise: 'Awas, biasanya kuat.' }[a.type]);
       const due = currentBet - me.roundBet;
-      if (!me.folded && !me.allIn && due > 0 && (a.type === 'bet' || a.type === 'raise')) lines.push(`Kalau mau ikut bayar ${due}. Butuh peluang ${pct(due / (totalPot() + due))}, punyamu ${pct(odds())}.`);
+      if (!me.folded && !me.allIn && due > 0 && (a.type === 'bet' || a.type === 'raise')) lines.push(`Call ${due}: butuh ${pct(due / (totalPot() + due))}, kamu ${pct(odds())}.`);
     }
     say(`${seat === 0 ? 'Kamu' : p.name} (${street}): ${p.lastAction}`, lines);
   };
@@ -228,14 +229,14 @@ if (game === 'figgie') {
   const info = (s) => { const p = FiggieEngine.goalProbs(players[0].hand)[s]; return { p, pc: `${Math.round(p * 100)}%`, val: Math.round(2 + p * 28) }; };
   const report = (who, verb, suit, price) => {
     const { p, pc, val } = info(suit), mine = who === 0;
-    const lines = [bar(`Peluang ${sym[suit]} jadi goal`, p, '#4cc38a'), `Harga wajarnya kira-kira ${val} chip.`];
+    const lines = [bar(`Peluang ${sym[suit]} jadi goal`, p, '#4cc38a'), `Harga wajar ±${val}.`];
     if (mine) {
       const buying = verb === 'membeli' || verb === 'pasang bid';
       const good = buying ? price <= val : price >= val;
-      lines.push(good ? '✅ Harganya oke.' : '⚠️ Harganya kurang enak.',
-        buying ? `Risikonya: ${Math.round((1 - p) * 100)}% kartu ini zonk, ${price} chip hilang.` : `Risikonya: ${pc} kamu malah ngelepas kartu goal.`);
+      lines.push(good ? '✅ Harga oke.' : '⚠️ Harga jelek.',
+        buying ? `Risiko zonk ${Math.round((1 - p) * 100)}%, bisa hilang ${price}.` : `Risiko lepas kartu goal ${pc}.`);
     } else {
-      lines.push({ membeli: 'Dia ngumpulin suit ini.', menjual: 'Dia lepas, mungkin menurutnya bukan goal.', 'pasang bid': price > val ? '💡 Dia nawar mahal, enak dijual ke dia.' : 'Tawarannya murah, tahan aja.', 'pasang ask': price < val ? '💡 Dia jual murah, sikat.' : 'Dia jualnya kemahalan.' }[verb]);
+      lines.push({ membeli: 'Dia ngumpulin ini.', menjual: 'Mungkin bukan goal.', 'pasang bid': price > val ? '💡 Bid mahal, jual.' : 'Bid murah, tahan.', 'pasang ask': price < val ? '💡 Ask murah, beli.' : 'Ask kemahalan.' }[verb]);
     }
     const chip = (i) => document.querySelectorAll('#playersRow .player-chip')[i];
     const card = document.querySelector(`[data-card="${suit}"]`);
