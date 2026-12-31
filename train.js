@@ -12,18 +12,19 @@ btn.className = 'btn';
 btn.style.cssText = 'background:var(--felt);float:right';
 box.append(list, btn);
 document.body.append(box);
-const clear = () => list.replaceChildren(el('p', 'Train nyala! Main aja, nanti aku jelasin tiap langkah. 🔴 bahaya, 🟢 kesempatan.'));
+// panel disembunyikan selama belum ada penjelasan, biar tidak muncul kotak kosong
+const clear = () => { list.replaceChildren(); list.style.display = 'none'; };
 btn.onclick = () => {
   on = !on;
   btn.textContent = on ? '🎓 Train: aktif' : '🎓 Train: mati';
-  list.style.display = on ? 'block' : 'none';
   document.body.style.paddingBottom = on ? '48vh' : '';
-  if (on) clear();
+  clear();
 };
 function say(title, lines) {
   const item = el('div', '', 'border-bottom:1px solid #8886;padding:6px 0');
   item.append(el('strong', title), ...lines.filter(Boolean).map((t) => (typeof t === 'string' ? el('div', t) : t)));
   list.prepend(item);
+  list.style.display = on ? 'block' : 'none';
   list.scrollTop = 0;
   return item;
   while (list.children.length > 30) list.lastChild.remove();
