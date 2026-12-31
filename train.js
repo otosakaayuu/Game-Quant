@@ -12,7 +12,7 @@ btn.className = 'btn';
 btn.style.cssText = 'background:var(--felt);float:right';
 box.append(list, btn);
 document.body.append(box);
-const clear = () => list.replaceChildren(el('p', 'Train aktif. Mainkan seperti biasa, penjelasan muncul di sini setiap ada langkah (yang terbaru di atas).'));
+const clear = () => list.replaceChildren(el('p', 'Train nyala! Main aja, nanti aku jelasin tiap langkah. 🔴 bahaya, 🟢 kesempatan.'));
 btn.onclick = () => {
   on = !on;
   btn.textContent = on ? '🎓 Train: aktif' : '🎓 Train: mati';
@@ -22,11 +22,34 @@ btn.onclick = () => {
 };
 function say(title, lines) {
   const item = el('div', '', 'border-bottom:1px solid #8886;padding:6px 0');
-  item.append(el('strong', title), ...lines.filter(Boolean).map((t) => el('div', t)));
+  item.append(el('strong', title), ...lines.filter(Boolean).map((t) => (typeof t === 'string' ? el('div', t) : t)));
   list.prepend(item);
+  list.scrollTop = 0;
+  return item;
   while (list.children.length > 30) list.lastChild.remove();
 }
 const reset = (id) => document.getElementById(id)?.addEventListener('click', () => { if (on) clear(); });
+
+// ---------- Animasi ----------
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const at = (e) => { const b = e.getBoundingClientRect(); return { x: b.left + scrollX + b.width / 2, y: b.top + scrollY + b.height / 2, w: b.width }; };
+function fly(text, from, to, size = 28, done) {
+  if (!from || !to || still) return done?.();
+  const a = at(from), b = at(to);
+  const g = el('div', text, `position:absolute;left:0;top:0;z-index:30;pointer-events:none;font-size:${size}px;line-height:1;color:#fff;text-shadow:0 0 6px #000,0 0 14px #e8c468`);
+  document.body.append(g);
+  const pos = (p, k) => `translate(${p.x}px,${p.y}px) translate(-50%,-50%) scale(${k})`;
+  g.animate([{ transform: pos(a, 1) }, { transform: pos({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 1.35) }, { transform: pos(b, 1) }], { duration: 700, easing: 'ease-in-out' })
+    .onfinish = () => { g.remove(); done?.(); };
+}
+function bar(label, value, color) {
+  const wrap = el('div', `${label}: ${Math.round(value * 100)}%`);
+  const track = el('div', '', 'height:8px;background:#0006;border-radius:4px;overflow:hidden');
+  const fill = el('div', '', `height:100%;width:${value * 100}%;background:${color}`);
+  if (!still) fill.animate([{ width: '0%' }, { width: `${value * 100}%` }], { duration: 800, easing: 'ease-out' });
+  track.append(fill); wrap.append(track);
+  return wrap;
+}
 
 // ---------- Catur & Shogi ----------
 function board(cfg) {
@@ -50,37 +73,90 @@ function board(cfg) {
     const n = E.applyMove({ ...s, turn: side }, m), foe = E.opponent(side);
     return E.isInCheck(n, foe) && !legal(n, foe).length;
   });
-  const describe = (t) => `${cfg.name(t.m.captured)} di ${cfg.square(t.m.to)} bisa dipukul ${cfg.name(t.m.piece)} (untung bersih ±${t.net}${t.back ? ', walau dibalas' : ', tidak ada balasan'})`;
+  const describe = (t) => `${cfg.name(t.m.piece)} bisa makan ${cfg.name(t.m.captured)} di ${cfg.square(t.m.to)}`;
+
+  const sq = (p) => document.querySelector(`#board [data-r="${p.r}"][data-c="${p.c}"]`);
+  let layer;
+  const wipe = () => { layer?.remove(); layer = null; };
+  function arrows(items) {
+    wipe();
+    const host = document.getElementById('board');
+    const b = host.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg';
+    const make = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+    layer = make('svg', { width: b.width, height: b.height });
+    layer.style.cssText = `position:absolute;left:${b.left + scrollX}px;top:${b.top + scrollY}px;z-index:20;pointer-events:none`;
+    for (const { m, color } of items) {
+      const to = at(sq(m.to)), from = m.from ? at(sq(m.from)) : { x: to.x, y: to.y - to.w };
+      const x1 = from.x - b.left - scrollX, y1 = from.y - b.top - scrollY, x2 = to.x - b.left - scrollX, y2 = to.y - b.top - scrollY;
+      const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, ex = x2 - ux * 14, ey = y2 - uy * 14;
+      const line = make('line', { x1, y1, x2: ex, y2: ey, stroke: color, 'stroke-width': 7, 'stroke-linecap': 'round', opacity: .85, 'stroke-dasharray': len });
+      const head = make('polygon', { points: `${x2},${y2} ${ex - uy * 11},${ey + ux * 11} ${ex + uy * 11},${ey - ux * 11}`, fill: color });
+      const ring = make('circle', { cx: x2, cy: y2, r: to.w * .42, fill: 'none', stroke: color, 'stroke-width': 4 });
+      if (!still) {
+        line.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 600, fill: 'both' });
+        ring.animate([{ opacity: 1 }, { opacity: .15 }, { opacity: 1 }], { duration: 900, iterations: 4 });
+      }
+      layer.append(ring, line, head);
+    }
+    document.body.append(layer);
+  }
+  function play_(m, glyph, marks) {
+    wipe();
+    const target = sq(m.to), piece = target?.querySelector('span:not(.coord)');
+    const from = m.from ? sq(m.from) : document.getElementById('board');
+    if (piece) piece.style.visibility = 'hidden';
+    fly(piece?.textContent || glyph, from, target, at(target).w * .7, () => {
+      const now = sq(m.to)?.querySelector('span:not(.coord)');
+      if (now) now.style.visibility = '';
+      if (piece) piece.style.visibility = '';
+      arrows(marks);
+    });
+  }
+  addEventListener('resize', wipe);
+  btn.addEventListener('click', wipe);
 
   function report(before, after, m, mine) {
     const me = before.turn, foe = E.opponent(me);
     const danger = threats(after, foe), attack = threats(after, me), mate = mates(after, foe);
     const got = m.captured ? cfg.value[type(m.captured)] : 0;
     const lines = [
-      got ? `Memukul ${cfg.name(m.captured)} (nilai ${got}).${game === 'shogi' ? ' Bidak itu masuk tangan dan bisa di-drop.' : ''}` : m.from ? `${cfg.name(m.piece)}: ${cfg.square(m.from)} → ${cfg.square(m.to)}.` : `Drop ${cfg.name(m.piece_color_type)} ke ${cfg.square(m.to)}. Tidak bisa ditarik lagi, pastikan petaknya aman.`,
-      E.isInCheck(after, foe) ? 'Skak: lawan wajib menjawab dulu.' : '',
+      got ? `Dapet ${cfg.name(m.captured)} (nilai ${got}).${game === 'shogi' ? ' Bisa kamu pakai lagi nanti (drop).' : ''}`.replace(mine ? '' : 'Dapet', mine ? '' : 'Komputer makan') : '',
+      E.isInCheck(after, foe) ? 'Skak! Raja harus diselamatin.' : '',
       ...cfg.ideas(before, m),
     ];
+    const marks = [];
+    let alt;
+    const mark = (move, color) => marks.push({ m: move, color });
     if (mine) {
-      lines.push(mate ? `⚠️ Risiko sangat besar: lawan bisa skakmat dengan ${cfg.notation(mate, after)}.`
-        : danger.length ? `⚠️ Risiko: ${danger.slice(0, 2).map(describe).join('; ')}.`
-        : '✅ Risiko langsung: tidak terlihat pukulan yang merugikanmu dalam satu langkah.');
-      if (attack.length) lines.push(`🎯 Ancamanmu berikutnya: ${describe(attack[0])}.`);
+      if (mate) { lines.push(`🔴 Bahaya banget! Kamu bisa kena skakmat.`); mark(mate, '#e5534b'); }
+      else if (danger.length) { lines.push(`🔴 Awas, ${describe(danger[0])}.`); mark(danger[0].m, '#e5534b'); }
+      else lines.push('✅ Aman, belum ada bidakmu yang bisa dimakan cuma-cuma.');
+      if (attack.length) { lines.push(`🟢 Kamu ngancam: ${describe(attack[0])}.`); mark(attack[0].m, '#4cc38a'); }
       if (mate || (danger.length && danger[0].net > got)) {
-        const alt = E.chooseAIMove(before, cfg.depth);
-        if (alt) lines.push(`💡 Coba pertimbangkan: ${cfg.notation(alt, before)}. Ini saran mesin sederhana, cek lagi balasannya.`);
+        alt = E.chooseAIMove(before, cfg.depth);
+        if (alt) lines.push(`💡 Coba ini aja: ${cfg.notation(alt, before)}.`);
       }
     } else {
-      lines.push(attack.length ? `⚠️ Ancaman komputer: ${describe(attack[0])}. Pindahkan, lindungi, atau cari serangan yang lebih besar.` : 'Komputer belum punya ancaman pukulan yang menguntungkan.');
-      if (danger.length) lines.push(`🎯 Peluangmu: ${describe(danger[0])}.`);
-      if (mate) lines.push(`🎯 Kamu bisa skakmat! Cari langkahnya.`);
+      if (attack.length) { lines.push(`🔴 Hati-hati, ${describe(attack[0])}. Pindahin atau jagain.`); mark(attack[0].m, '#e5534b'); }
+      else lines.push('✅ Komputer belum ngancam apa-apa.');
+      if (danger.length) { lines.push(`🟢 Kesempatan! ${describe(danger[0])}.`); mark(danger[0].m, '#4cc38a'); }
+      if (mate) lines.push('🟢 Kamu bisa skakmat, cari deh!');
     }
-    say(`${mine ? 'Langkahmu' : 'Langkah komputer'}: ${cfg.notation(m, before)}`, lines);
+    const glyph = cfg.name(m.piece || m.piece_color_type);
+    const item = say(`${mine ? 'Kamu' : 'Komputer'}: ${cfg.notation(m, before)}`, lines);
+    list.querySelectorAll('button').forEach((x) => x.remove());
+    const current = () => state === after;
+    const button = (text, fn) => { const x = el('button', text, 'margin:4px 6px 0 0;padding:4px 10px;font-size:.8rem'); x.className = 'btn secondary'; x.onclick = () => { if (current()) fn(); else x.textContent = 'Posisinya udah berubah'; }; item.append(x); };
+    button('▶ Lihat lagi', () => play_(m, glyph, marks));
+    if (alt) button('💡 Liat sarannya', () => arrows([{ m: alt, color: '#58a6ff' }]));
+    if (current()) play_(m, glyph, marks);
   }
   const later = (...a) => { if (on) setTimeout(() => report(...a), 0); };
   const play = playMove, ai = aiTurn;
   playMove = (m) => { const before = state; play(m); later(before, state, m, true); };
-  aiTurn = () => { const before = state; ai(); if (state !== before) later(before, state, lastMove, false); };
+  const run = () => { const before = state; ai(); if (state !== before) later(before, state, lastMove, false); };
+  // saat Train aktif, komputer nunggu sebentar supaya animasi & panahmu kelihatan
+  aiTurn = () => { const s = state; if (on) setTimeout(() => { if (state === s && aiThinking) run(); }, 2200); else run(); };
   reset('newGameBtn'); reset('colorSeg');
 }
 
@@ -92,11 +168,11 @@ if (game === 'chess') {
     name: (p) => names[p[1]], square: (q) => ChessEngine.sq(q.r, q.c), notation: (m, s) => toSAN(m, s),
     ideas: (s, m) => {
       const t = m.piece[1], opening = history.length <= 16;
-      if (String(m.flag).startsWith('castle')) return ['Rokade: raja lebih aman dan benteng ikut aktif. Bagus.'];
-      if (opening && t === 'Q') return ['Menteri keluar terlalu awal bisa dikejar bidak kecil, kamu jadi rugi tempo.'];
-      if (opening && (t === 'N' || t === 'B')) return ['Mengembangkan perwira: prinsip pembukaan yang baik.'];
-      if (opening && t === 'P' && [3, 4].includes(m.to.c)) return ['Pion tengah membuka ruang dan jalur perwira.'];
-      if (t === 'K') return ['Raja bergerak: hak rokade hilang dan raja bisa lebih terbuka.'];
+      if (String(m.flag).startsWith('castle')) return ['Mantap, rokade bikin raja lebih aman.'];
+      if (opening && t === 'Q') return ['Menterinya keluar kecepetan, gampang dikejar.'];
+      if (opening && (t === 'N' || t === 'B')) return ['Bagus, kuda/gajah udah dikeluarin.'];
+      if (opening && t === 'P' && [3, 4].includes(m.to.c)) return ['Pion tengah maju, jalan bidak lain kebuka.'];
+      if (t === 'K') return ['Raja gerak, hati-hati jadi kebuka.'];
       return [];
     },
   });
@@ -107,8 +183,8 @@ if (game === 'shogi') {
     E: ShogiEngine, depth: 2, legal: (s, c) => ShogiEngine.legalMovesAll(s, c),
     value: { P: 1, L: 3, N: 4, S: 5, G: 6, B: 8, R: 10, K: 0, '+P': 7, '+L': 6, '+N': 6, '+S': 6, '+B': 11, '+R': 12 },
     name: (p) => names[ShogiEngine.ptype(p)], square: (q) => squareLabel(q.r, q.c), notation: (m) => moveToNotation(m),
-    ideas: (s, m) => m.promote ? ['Promosi menambah daya gerak. Perhatikan: arah gerak lamanya bisa berubah.']
-      : m.piece && ['K', 'G'].includes(ShogiEngine.ptype(m.piece)) ? ['Cek pertahanan raja: 金 dan 銀 sebaiknya tetap dekat raja.'] : [],
+    ideas: (s, m) => m.promote ? ['Naik pangkat! Cara geraknya sekarang beda.']
+      : m.piece && ['K', 'G'].includes(ShogiEngine.ptype(m.piece)) ? ['Jagain raja, 金 sama 銀 jangan jauh-jauh.'] : [],
   });
 }
 
@@ -124,17 +200,21 @@ if (game === 'poker') {
     const foes = activeNonFolded().filter((x) => x.seat !== 0).length;
     const odds = () => { const e = PokerEngine.estimateEquity(me.hole, community, Math.max(1, foes), 1500); return e.win + e.tie / 2; };
     const lines = [];
+    const chip = () => fly('🪙', document.getElementById(`seat-${seat}`), document.getElementById('potLabel'));
+    if (['call', 'bet', 'raise'].includes(a.type)) chip();
+    else if (a.type === 'fold') fly('🂠', document.getElementById(`seat-${seat}`), document.getElementById('communityCards'));
     if (seat === 0) {
       const eq = odds(), need = call / (pot + call || 1), ev = Math.round(eq * (pot + call) - call);
-      lines.push(`Peluang menang ±${pct(eq)} lawan ${foes} kartu acak.${call ? ` Pot odds: butuh ${pct(need)} untuk call.` : ''}`);
-      if (a.type === 'fold') lines.push(!call ? '⚠️ Fold padahal bisa check gratis: peluangmu dibuang.' : eq > need + 0.08 ? `⚠️ Secara angka call masih untung (EV ±${ev}). Fold wajar kalau kamu yakin lawan kuat.` : '✅ Fold aman: peluangmu tidak sebanding dengan harganya.');
-      else if (a.type === 'call') lines.push(`Risiko: ${Math.min(call, stack)} chip. EV kasar ${ev >= 0 ? '+' : ''}${ev}. ${eq >= need ? '✅ Call masuk akal.' : '⚠️ Jangka panjang rugi.'}`);
-      else if (a.type === 'check') lines.push(eq > 0.6 ? '💡 Tanganmu kuat. Bet bisa menambah nilai pot.' : '✅ Check: lihat kartu berikutnya tanpa risiko chip.');
-      else { const risk = p.roundBet; lines.push(`Risiko: taruhanmu di ronde ini ${risk} chip, bisa di-raise balik.`, eq > 1 / (foes + 1) + 0.1 ? '✅ Taruhan untuk nilai: tanganmu di atas rata-rata.' : '⚠️ Ini cenderung bluff. Untung hanya kalau lawan sering fold; makin banyak lawan makin sulit.'); }
+      lines.push(bar('Peluang menangmu', eq, '#4cc38a'));
+      if (call) lines.push(bar('Minimal biar call worth it', need, '#e8c468'));
+      if (a.type === 'fold') lines.push(!call ? '⚠️ Sayang, padahal bisa check gratis.' : eq > need + 0.08 ? `⚠️ Sebenernya call masih untung (kira-kira +${ev}).` : '✅ Fold oke, harganya kemahalan.');
+      else if (a.type === 'call') lines.push(`Taruhanmu ${Math.min(call, stack)} chip. ${eq >= need ? '✅ Call-nya oke.' : '⚠️ Kalau sering begini, rugi.'}`);
+      else if (a.type === 'check') lines.push(eq > 0.6 ? '💡 Kartumu kuat, coba bet.' : '✅ Check aja, gratis.');
+      else { const risk = p.roundBet; lines.push(`Kamu pasang ${risk} chip, bisa di-raise balik.`, eq > 1 / (foes + 1) + 0.1 ? '✅ Kartumu bagus, wajar dinaikin.' : '⚠️ Ini gertakan. Cuma untung kalau lawan pada kabur.'); }
     } else {
-      lines.push({ fold: 'Keluar. Lawanmu berkurang, peluangmu naik.', check: 'Sering berarti tangan biasa, tapi bisa juga jebakan.', call: 'Punya sesuatu atau menunggu kartu (draw).', bet: 'Menunjukkan kekuatan, atau bluff.', raise: 'Sinyal kuat. Peluangmu yang sebenarnya kemungkinan lebih rendah dari hitungan kartu acak.' }[a.type]);
+      lines.push({ fold: 'Dia nyerah, saingan berkurang.', check: 'Biasanya kartunya biasa aja, tapi bisa jebakan.', call: 'Dia ikut, mungkin lagi nunggu kartu.', bet: 'Kartunya bagus, atau lagi gertak.', raise: 'Hati-hati, biasanya kartunya kuat.' }[a.type]);
       const due = currentBet - me.roundBet;
-      if (!me.folded && !me.allIn && due > 0 && (a.type === 'bet' || a.type === 'raise')) lines.push(`Untukmu: call ${due} ke pot ${totalPot()}, butuh peluang ${pct(due / (totalPot() + due))}. Punyamu ±${pct(odds())}.`);
+      if (!me.folded && !me.allIn && due > 0 && (a.type === 'bet' || a.type === 'raise')) lines.push(`Kalau mau ikut bayar ${due}. Butuh peluang ${pct(due / (totalPot() + due))}, punyamu ${pct(odds())}.`);
     }
     say(`${seat === 0 ? 'Kamu' : p.name} (${street}): ${p.lastAction}`, lines);
   };
@@ -147,15 +227,19 @@ if (game === 'figgie') {
   const info = (s) => { const p = FiggieEngine.goalProbs(players[0].hand)[s]; return { p, pc: `${Math.round(p * 100)}%`, val: Math.round(2 + p * 28) }; };
   const report = (who, verb, suit, price) => {
     const { p, pc, val } = info(suit), mine = who === 0;
-    const lines = [`Peluang ${sym[suit]} jadi goal suit (dari kartumu): ${pc}. Perkiraan kasar nilai 1 kartu: ${val} chip.`];
+    const lines = [bar(`Peluang ${sym[suit]} jadi goal`, p, '#4cc38a'), `Harga wajarnya kira-kira ${val} chip.`];
     if (mine) {
       const buying = verb === 'membeli' || verb === 'pasang bid';
       const good = buying ? price <= val : price >= val;
-      lines.push(`${good ? '✅ Harga bagus' : '⚠️ Harga kurang bagus'} menurut perkiraan ini.`,
-        buying ? `Risiko${verb === "pasang bid" ? " kalau terisi" : ""}: ${Math.round((1 - p) * 100)}% kartu ini tidak bernilai dan ${price} chip hangus.` : `Risiko: ${pc} kamu melepas kartu goal (10 chip + peluang bonus mayoritas).`);
+      lines.push(good ? '✅ Harganya oke.' : '⚠️ Harganya kurang enak.',
+        buying ? `Risikonya: ${Math.round((1 - p) * 100)}% kartu ini zonk, ${price} chip hilang.` : `Risikonya: ${pc} kamu malah ngelepas kartu goal.`);
     } else {
-      lines.push({ membeli: 'Ia menganggap suit ini layak dikumpulkan, mungkin ia memegang sedikit suit 12-kartunya atau mengincar goal.', 'menjual': 'Ia rela melepasnya: mungkin menurutnya bukan goal.', 'pasang bid': `Ia mau beli di ${price}. ${price > val ? '💡 Di atas perkiraanmu, pertimbangkan Sell.' : 'Menjual di harga ini belum menarik.'}`, 'pasang ask': `Ia mau jual di ${price}. ${price < val ? '💡 Di bawah perkiraanmu, pertimbangkan Buy.' : 'Membeli di harga ini belum menarik.'}` }[verb]);
+      lines.push({ membeli: 'Dia ngumpulin suit ini.', menjual: 'Dia lepas, mungkin menurutnya bukan goal.', 'pasang bid': price > val ? '💡 Dia nawar mahal, enak dijual ke dia.' : 'Tawarannya murah, tahan aja.', 'pasang ask': price < val ? '💡 Dia jual murah, sikat.' : 'Dia jualnya kemahalan.' }[verb]);
     }
+    const chip = (i) => document.querySelectorAll('#playersRow .player-chip')[i];
+    const card = document.querySelector(`[data-card="${suit}"]`);
+    const out = verb === 'menjual' || verb === 'pasang ask';
+    setTimeout(() => fly(sym[suit], out ? chip(who) : card, out ? card : chip(who), 34), 0);
     say(`${mine ? 'Kamu' : players[who].name} ${verb} ${sym[suit]} @ ${price}`, lines);
   };
   const wrap = (fn, verb, priceOf) => (who, suit, x) => {
